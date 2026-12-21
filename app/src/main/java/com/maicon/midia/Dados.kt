@@ -7,6 +7,8 @@ import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -174,44 +176,48 @@ fun carregarVideos(ctx: Context): List<Video> {
     return lista
 }
 
-suspend fun buscarOnline(termo: String): List<FaixaOnline> = withContext(Dispatchers.IO) {
-    val base = "https://api.audius.co/v1/tracks"
-    val endereco = if (termo.isBlank()) {
-        "$base/trending?limit=30&app_name=MaiconPlayer"
-    } else {
-        "$base/search?query=${URLEncoder.encode(termo.trim(), "UTF-8")}&limit=30&app_name=MaiconPlayer"
-    }
+// ------------------------------------------------------------ Busca online
+
+private const val JAMENDO_ID = "c2e3bde9"
+
+private fun baixarTexto(endereco: String): String {
     val con = URL(endereco).openConnection() as HttpURLConnection
     con.connectTimeout = 15000
     con.readTimeout = 15000
     con.setRequestProperty("Accept", "application/json")
     try {
-        val texto = con.inputStream.bufferedReader().use { it.readText() }
-        val dados = JSONObject(texto).getJSONArray("data")
-        val lista = mutableListOf<FaixaOnline>()
-        for (i in 0 until dados.length()) {
-            val t = dados.getJSONObject(i)
-            if (t.optBoolean("is_stream_gated", false)) continue
-            val id = t.optString("id", "")
-            if (id.isEmpty()) continue
-            val artista = t.optJSONObject("user")?.optString("name") ?: ""
-            val baixavel = t.optBoolean("is_downloadable", false) &&
-                !t.optBoolean("is_download_gated", false)
-            lista.add(
-                FaixaOnline(
-                    id = id,
-                    titulo = t.optString("title", "Sem título"),
-                    artista = artista,
-                    genero = t.optString("genre", ""),
-                    duracao = t.optLong("duration", 0L) * 1000,
-                    url = "https://api.audius.co/v1/tracks/$id/stream?app_name=MaiconPlayer",
-                    urlBaixar = "https://api.audius.co/v1/tracks/$id/download?app_name=MaiconPlayer",
-                    baixavel = baixavel
-                )
-            )
-        }
-        lista
+        return con.inputStream.bufferedReader().use { it.readText() }
     } finally {
         con.disconnect()
     }
 }
+
+private fun buscarAudius(termo: String): List<FaixaOnline> {
+    var host = "https://api.audius.co"
+    try {
+        val hosts = JSONObject(baixarTexto("https://api.audius.co")).getJSONArray("data")
+        if (hosts.length() > 0) host = hosts.getString(0)
+    } catch (e: Exception) {
+    }
+    val base = "$host/v1/tracks"
+    val endereco = if (termo.isBlank()) {
+        "$base/trending?limit=30&app_name=MaiconPlayer"
+    } else {
+        "$base/search?query=${URLEncoder.encode(termo.trim(), "UTF-8")}&limit=30&app_name=MaiconPlayer"
+    }
+    val dados = JSONObject(baixarTexto(endereco)).getJSONArray("data")
+    val lista = mutableListOf<FaixaOnline>()
+    for (i in 0 until dados.length()) {
+        val t = dados.getJSONObject(i)
+        if (t.optBoolean("is_stream_gated", false)) continue
+        val id = t.optString("id", "")
+        if (id.isEmpty()) continue
+        val artista = t.optJSONObject("user")?.optString("name") ?: ""
+        val baixavel = t.optBoolean("is_downloadable", false) &&
+            !t.optBoolean("is_download_gated", false)
+        lista.add(
+            FaixaOnline(
+                id = "a$id",
+                titulo = t.optString("title", "Sem título"),
+                artista = artista,
+                genero = t.o
