@@ -11,6 +11,12 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
+// Opcional: se você tiver um token do AudD, pode colar aqui entre as aspas.
+// Só faça isso se o repositório for PRIVADO.
+private const val TOKEN_FIXO = ""
+
+private const val SEM_TOKEN = "sem-token"
+
 data class Reconhecido(
     val titulo: String,
     val artista: String,
@@ -20,9 +26,11 @@ data class Reconhecido(
 
 object Reconhecedor {
 
-    fun token(ctx: Context): String =
-        ctx.getSharedPreferences("reconhecer", Context.MODE_PRIVATE)
-            .getString("token", "") ?: ""
+    fun token(ctx: Context): String {
+        val salvo = (ctx.getSharedPreferences("reconhecer", Context.MODE_PRIVATE)
+            .getString("token", "") ?: "").trim()
+        return if (salvo.isEmpty()) SEM_TOKEN else salvo
+    }
 
     fun salvarToken(ctx: Context, valor: String) {
         ctx.getSharedPreferences("reconhecer", Context.MODE_PRIVATE)
@@ -55,6 +63,11 @@ object Reconhecedor {
     }
 
     suspend fun identificar(token: String, arquivo: File): Reconhecido? = withContext(Dispatchers.IO) {
+        val chave = when {
+            token.isNotBlank() && token != SEM_TOKEN -> token
+            TOKEN_FIXO.isNotBlank() -> TOKEN_FIXO
+            else -> ""
+        }
         val limite = "----MaiconPlayer" + System.currentTimeMillis()
         val con = URL("https://api.audd.io/").openConnection() as HttpURLConnection
         con.requestMethod = "POST"
@@ -70,7 +83,7 @@ object Reconhecedor {
                             .toByteArray()
                     )
                 }
-                campo("api_token", token)
+                if (chave.isNotEmpty()) campo("api_token", chave)
                 campo("return", "apple_music,spotify")
                 saida.write(
                     ("--$limite\r\nContent-Disposition: form-data; name=\"file\"; " +
@@ -85,6 +98,12 @@ object Reconhecedor {
             val json = JSONObject(texto)
             if (json.optString("status") != "success") {
                 val msg = json.optJSONObject("error")?.optString("error_message") ?: "falha no serviço"
+                if (chave.isEmpty()) {
+                    throw Exception(
+                        "o limite grátis de hoje (10 reconhecimentos sem token) pode ter acabado. " +
+                            "Tente amanhã ou cole um token. ($msg)"
+                    )
+                }
                 throw Exception(msg)
             }
             val r = json.optJSONObject("result") ?: return@withContext null
