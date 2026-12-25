@@ -17,8 +17,8 @@ import java.net.URLEncoder
 // Use só a "API Key". Nunca use o "Bearer Token" aqui.
 private const val CHAVE_AUDIUS = ""
 
-// Client ID grátis do Jamendo (opcional). Crie em devportal.jamendo.com e cole entre as aspas.
-private const val CLIENT_ID_JAMENDO = ""
+// Client ID do Jamendo (música inteira).
+private const val CLIENT_ID_JAMENDO = "c2e3bde9"
 
 data class Musica(
     val id: Long,
@@ -234,7 +234,7 @@ private fun buscarAudius(termo: String): List<FaixaOnline> {
     return lista
 }
 
-// 2ª opção: Jamendo (música inteira, precisa do Client ID grátis)
+// 2ª opção: Jamendo (música inteira)
 private fun buscarJamendo(termo: String): List<FaixaOnline> {
     if (CLIENT_ID_JAMENDO.isBlank()) return emptyList()
     val busca = if (termo.isBlank()) {
