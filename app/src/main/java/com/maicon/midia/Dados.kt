@@ -7,13 +7,15 @@ import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+
+// Chave grátis do Audius (opcional). Crie em api.audius.co/plans e cole entre as aspas.
+// Use só a "API Key". Nunca use o "Bearer Token" aqui.
+private const val CHAVE_AUDIUS = ""
 
 data class Musica(
     val id: Long,
@@ -124,4 +126,145 @@ fun carregarMusicas(ctx: Context): List<Musica> {
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 var artista = c.getString(iArtista) ?: "Artista desconhecido"
-                if (artista == "
+                if (artista == "<unknown>") artista = "Artista desconhecido"
+                val genero = generos[id]
+                    ?: baixados.getString(id.toString(), null)?.let { limparGenero(it) }
+                    ?: "Sem gênero"
+                lista.add(
+                    Musica(
+                        id = id,
+                        titulo = c.getString(iTitulo) ?: "Sem título",
+                        artista = artista,
+                        genero = genero,
+                        duracao = c.getLong(iDuracao),
+                        uri = ContentUris.withAppendedId(colecao, id)
+                    )
+                )
+            }
+        }
+    } catch (e: Exception) {
+    }
+    return lista
+}
+
+fun carregarVideos(ctx: Context): List<Video> {
+    val lista = mutableListOf<Video>()
+    try {
+        val colecao = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val campos = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.TITLE,
+            MediaStore.Video.Media.DURATION
+        )
+        val ordem = "${MediaStore.Video.Media.DATE_ADDED} DESC"
+        ctx.contentResolver.query(colecao, campos, null, null, ordem)?.use { c ->
+            val iId = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val iTitulo = c.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+            val iDuracao = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+            while (c.moveToNext()) {
+                val id = c.getLong(iId)
+                lista.add(
+                    Video(
+                        id = id,
+                        titulo = c.getString(iTitulo) ?: "Sem título",
+                        duracao = c.getLong(iDuracao),
+                        uri = ContentUris.withAppendedId(colecao, id)
+                    )
+                )
+            }
+        }
+    } catch (e: Exception) {
+    }
+    return lista
+}
+
+// ---------------------------------------------------------------- Busca online
+
+private fun baixarTexto(endereco: String): String {
+    val con = URL(endereco).openConnection() as HttpURLConnection
+    con.connectTimeout = 15000
+    con.readTimeout = 15000
+    con.setRequestProperty("Accept", "application/json")
+    con.setRequestProperty("User-Agent", "MaiconPlayer/4.0 (Android)")
+    try {
+        val codigo = con.responseCode
+        if (codigo !in 200..299) throw Exception("HTTP $codigo")
+        return con.inputStream.bufferedReader().use { it.readText() }
+    } finally {
+        con.disconnect()
+    }
+}
+
+private fun buscarAudius(termo: String): List<FaixaOnline> {
+    val chave = if (CHAVE_AUDIUS.isBlank()) "" else "&api_key=${URLEncoder.encode(CHAVE_AUDIUS, "UTF-8")}"
+    val extra = "app_name=MaiconPlayer$chave"
+    val base = "https://api.audius.co/v1/tracks"
+    val endereco = if (termo.isBlank()) {
+        "$base/trending?limit=30&$extra"
+    } else {
+        "$base/search?query=${URLEncoder.encode(termo.trim(), "UTF-8")}&limit=30&$extra"
+    }
+    val dados = JSONObject(baixarTexto(endereco)).getJSONArray("data")
+    val lista = mutableListOf<FaixaOnline>()
+    for (i in 0 until dados.length()) {
+        val t = dados.getJSONObject(i)
+        if (t.optBoolean("is_stream_gated", false)) continue
+        val id = t.optString("id", "")
+        if (id.isEmpty()) continue
+        val artista = t.optJSONObject("user")?.optString("name") ?: ""
+        val baixavel = t.optBoolean("is_downloadable", false) &&
+            !t.optBoolean("is_download_gated", false)
+        lista.add(
+            FaixaOnline(
+                id = id,
+                titulo = t.optString("title", "Sem título"),
+                artista = artista,
+                genero = t.optString("genre", ""),
+                duracao = t.optLong("duration", 0L) * 1000,
+                url = "$base/$id/stream?$extra",
+                urlBaixar = "$base/$id/download?$extra",
+                baixavel = baixavel
+            )
+        )
+    }
+    return lista
+}
+
+// Plano B: prévias de 30 segundos (serviço público do iTunes, sem cadastro).
+private fun buscarItunes(termo: String): List<FaixaOnline> {
+    val consulta = if (termo.isBlank()) "hits" else termo.trim()
+    val endereco = "https://itunes.apple.com/search?term=${URLEncoder.encode(consulta, "UTF-8")}" +
+        "&media=music&entity=song&limit=30&country=BR"
+    val resultados = JSONObject(baixarTexto(endereco)).getJSONArray("results")
+    val lista = mutableListOf<FaixaOnline>()
+    for (i in 0 until resultados.length()) {
+        val t = resultados.getJSONObject(i)
+        val previa = t.optString("previewUrl", "")
+        if (previa.isEmpty()) continue
+        lista.add(
+            FaixaOnline(
+                id = "i" + t.optLong("trackId", i.toLong()).toString(),
+                titulo = t.optString("trackName", "Sem título"),
+                artista = t.optString("artistName", "") + " · prévia 30s",
+                genero = t.optString("primaryGenreName", ""),
+                duracao = 30000L,
+                url = previa,
+                urlBaixar = "",
+                baixavel = false
+            )
+        )
+    }
+    return lista
+}
+
+suspend fun buscarOnline(termo: String): List<FaixaOnline> = withContext(Dispatchers.IO) {
+    var lista: List<FaixaOnline> = emptyList()
+    try {
+        lista = buscarAudius(termo)
+    } catch (e: Exception) {
+    }
+    if (lista.isEmpty()) {
+        lista = buscarItunes(termo)
+    }
+    lista
+}
