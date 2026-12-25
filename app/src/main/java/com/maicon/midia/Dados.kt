@@ -17,6 +17,9 @@ import java.net.URLEncoder
 // Use só a "API Key". Nunca use o "Bearer Token" aqui.
 private const val CHAVE_AUDIUS = ""
 
+// Client ID grátis do Jamendo (opcional). Crie em devportal.jamendo.com e cole entre as aspas.
+private const val CLIENT_ID_JAMENDO = ""
+
 data class Musica(
     val id: Long,
     val titulo: String,
@@ -195,6 +198,7 @@ private fun baixarTexto(endereco: String): String {
     }
 }
 
+// 1ª opção: Audius (música inteira)
 private fun buscarAudius(termo: String): List<FaixaOnline> {
     val chave = if (CHAVE_AUDIUS.isBlank()) "" else "&api_key=${URLEncoder.encode(CHAVE_AUDIUS, "UTF-8")}"
     val extra = "app_name=MaiconPlayer$chave"
@@ -230,7 +234,45 @@ private fun buscarAudius(termo: String): List<FaixaOnline> {
     return lista
 }
 
-// Plano B: prévias de 30 segundos (serviço público do iTunes, sem cadastro).
+// 2ª opção: Jamendo (música inteira, precisa do Client ID grátis)
+private fun buscarJamendo(termo: String): List<FaixaOnline> {
+    if (CLIENT_ID_JAMENDO.isBlank()) return emptyList()
+    val busca = if (termo.isBlank()) {
+        "&order=popularity_week"
+    } else {
+        "&search=${URLEncoder.encode(termo.trim(), "UTF-8")}"
+    }
+    val endereco = "https://api.jamendo.com/v3.0/tracks/?client_id=" +
+        URLEncoder.encode(CLIENT_ID_JAMENDO, "UTF-8") +
+        "&format=json&limit=30&type=single+albumtrack&include=musicinfo&audioformat=mp32" +
+        busca
+    val resultados = JSONObject(baixarTexto(endereco)).getJSONArray("results")
+    val lista = mutableListOf<FaixaOnline>()
+    for (i in 0 until resultados.length()) {
+        val t = resultados.getJSONObject(i)
+        val audio = t.optString("audio", "")
+        if (audio.isEmpty()) continue
+        val baixar = t.optString("audiodownload", "")
+        val generos = t.optJSONObject("musicinfo")
+            ?.optJSONObject("tags")
+            ?.optJSONArray("genres")
+        lista.add(
+            FaixaOnline(
+                id = "j" + t.optString("id", i.toString()),
+                titulo = t.optString("name", "Sem título").trim(),
+                artista = t.optString("artist_name", ""),
+                genero = if (generos != null && generos.length() > 0) generos.optString(0, "") else "",
+                duracao = t.optLong("duration", 0L) * 1000,
+                url = audio,
+                urlBaixar = baixar,
+                baixavel = t.optBoolean("audiodownload_allowed", false) && baixar.isNotEmpty()
+            )
+        )
+    }
+    return lista
+}
+
+// 3ª opção: prévias de 30 segundos do iTunes (sem cadastro)
 private fun buscarItunes(termo: String): List<FaixaOnline> {
     val consulta = if (termo.isBlank()) "hits" else termo.trim()
     val endereco = "https://itunes.apple.com/search?term=${URLEncoder.encode(consulta, "UTF-8")}" +
@@ -262,6 +304,12 @@ suspend fun buscarOnline(termo: String): List<FaixaOnline> = withContext(Dispatc
     try {
         lista = buscarAudius(termo)
     } catch (e: Exception) {
+    }
+    if (lista.isEmpty()) {
+        try {
+            lista = buscarJamendo(termo)
+        } catch (e: Exception) {
+        }
     }
     if (lista.isEmpty()) {
         lista = buscarItunes(termo)
