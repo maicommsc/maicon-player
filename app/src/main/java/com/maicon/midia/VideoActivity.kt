@@ -1,8 +1,18 @@
 package com.maicon.midia
 
+import android.content.pm.ActivityInfo
+import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -15,6 +25,8 @@ class VideoActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
     private var chave = ""
+    private var streamer = false
+    private lateinit var botaoStreamer: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,8 +38,40 @@ class VideoActivity : ComponentActivity() {
         chave = "video_$uri"
 
         val vista = PlayerView(this)
-        vista.setBackgroundColor(android.graphics.Color.BLACK)
-        setContentView(vista)
+        vista.setBackgroundColor(Color.BLACK)
+
+        val botaoEspelhar = criarBotao("📺 Espelhar na TV") { abrirEspelhamento(this) }
+        botaoStreamer = criarBotao("🎬 Modo streamer") { alternarStreamer() }
+
+        val barra = LinearLayout(this)
+        barra.orientation = LinearLayout.HORIZONTAL
+        barra.addView(botaoEspelhar)
+        barra.addView(botaoStreamer)
+
+        val raiz = FrameLayout(this)
+        raiz.addView(
+            vista,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        raiz.addView(
+            barra,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            )
+        )
+        setContentView(raiz)
+
+        vista.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibilidade ->
+                barra.visibility = visibilidade
+            }
+        )
+
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val p = ExoPlayer.Builder(this)
@@ -46,6 +90,44 @@ class VideoActivity : ComponentActivity() {
         p.playWhenReady = true
         vista.player = p
         player = p
+    }
+
+    private fun criarBotao(texto: String, acao: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = texto
+        t.textSize = 14f
+        t.setTextColor(Color.WHITE)
+        t.setBackgroundColor(0x99000000.toInt())
+        t.setPadding(28, 20, 28, 20)
+        val medidas = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        medidas.setMargins(8, 8, 8, 8)
+        t.layoutParams = medidas
+        t.setOnClickListener { acao() }
+        return t
+    }
+
+    private fun alternarStreamer() {
+        streamer = !streamer
+        val controle = WindowInsetsControllerCompat(window, window.decorView)
+        if (streamer) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controle.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controle.hide(WindowInsetsCompat.Type.systemBars())
+            botaoStreamer.text = "🎬 Sair do modo streamer"
+            Toast.makeText(
+                this,
+                "Modo streamer: tela cheia e deitada. Ative o espelhamento pelo botão 📺 ou pelo painel rápido.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controle.show(WindowInsetsCompat.Type.systemBars())
+            botaoStreamer.text = "🎬 Modo streamer"
+        }
     }
 
     override fun onStart() {
