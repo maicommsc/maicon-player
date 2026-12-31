@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -70,7 +71,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Efeitos.carregarPrefs(applicationContext)
-        Biblioteca.carregar(applicationContext)
         val ctl = ControladorMidia(applicationContext)
         controlador = ctl
         setContent {
@@ -296,7 +296,7 @@ fun Principal(ctl: ControladorMidia) {
                     contentColor = Azul,
                     edgePadding = 8.dp
                 ) {
-                    listOf("Músicas", "Playlists", "Gêneros", "Vídeos", "Online", "Reconhecer", "Áudio")
+                    listOf("Músicas", "Gêneros", "Vídeos", "Online", "Reconhecer", "Áudio")
                         .forEachIndexed { i, nome ->
                             Tab(
                                 selected = aba == i,
@@ -317,11 +317,10 @@ fun Principal(ctl: ControladorMidia) {
                     }
                     when (aba) {
                         0 -> if (permitido) AbaMusicas(ctl, musicas) else SemPermissao(pedirAcesso, abrirConfig)
-                        1 -> if (permitido) AbaPlaylists(ctl, musicas) else SemPermissao(pedirAcesso, abrirConfig)
-                        2 -> if (permitido) AbaGeneros(ctl, musicas) else SemPermissao(pedirAcesso, abrirConfig)
-                        3 -> if (permitido) AbaVideos(videos) else SemPermissao(pedirAcesso, abrirConfig)
-                        4 -> AbaOnline(ctl)
-                        5 -> AbaReconhecer(ctl, musicas)
+                        1 -> if (permitido) AbaGeneros(ctl, musicas) else SemPermissao(pedirAcesso, abrirConfig)
+                        2 -> if (permitido) AbaVideos(videos) else SemPermissao(pedirAcesso, abrirConfig)
+                        3 -> AbaOnline(ctl)
+                        4 -> AbaReconhecer(ctl, musicas)
                         else -> AbaAudio()
                     }
                 }
@@ -401,6 +400,55 @@ fun LinhaMidia(titulo: String, sub: String, aoClicar: () -> Unit) {
 }
 
 // ================================================================ Abas
+
+@Composable
+fun AbaMusicas(ctl: ControladorMidia, musicas: List<Musica>) {
+    var filtro by rememberSaveable { mutableStateOf("") }
+    val falar = rememberVoz { filtro = it }
+    val lista = remember(musicas, filtro) {
+        if (filtro.isBlank()) {
+            musicas
+        } else {
+            val f = filtro.trim().lowercase()
+            musicas.filter {
+                it.titulo.lowercase().contains(f) ||
+                    it.artista.lowercase().contains(f) ||
+                    it.genero.lowercase().contains(f)
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = filtro,
+            onValueChange = { filtro = it },
+            singleLine = true,
+            label = { Text("Buscar no aparelho") },
+            trailingIcon = {
+                Text(
+                    "🎤",
+                    fontSize = 22.sp,
+                    modifier = Modifier.clickable { falar() }.padding(8.dp)
+                )
+            },
+            modifier = Modifier.fillMaxWidth().padding(12.dp)
+        )
+        if (lista.isEmpty()) {
+            Centro(
+                if (musicas.isEmpty()) "Nenhuma música encontrada no aparelho."
+                else "Nada encontrado para essa busca."
+            )
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(lista) { i, m ->
+                    LinhaMidia(m.titulo, "${m.artista} · ${formatar(m.duracao)}") {
+                        tocarMusicas(ctl, lista, i)
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun AbaGeneros(ctl: ControladorMidia, musicas: List<Musica>) {
@@ -560,7 +608,7 @@ fun AbaOnline(ctl: ControladorMidia) {
             modifier = Modifier.fillMaxWidth().padding(12.dp)
         )
         Text(
-            text = "Resultados online · ⬇ aparece nas faixas liberadas para download",
+            text = "Resultados do Audius · ⬇ aparece nas faixas liberadas para download",
             fontSize = 12.sp,
             color = Color.White.copy(alpha = 0.5f),
             modifier = Modifier.padding(horizontal = 16.dp)
@@ -655,7 +703,7 @@ fun AbaReconhecer(ctl: ControladorMidia, musicas: List<Musica>) {
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            text = "Pode deixar \"sem-token\": funciona até 10 reconhecimentos por dia. Para mais, use um token grátis de dashboard.audd.io.",
+            text = "Para pegar o token: abra dashboard.audd.io no navegador, crie a conta grátis (300 reconhecimentos, sem cartão) e copie o token.",
             fontSize = 12.sp,
             color = Color.White.copy(alpha = 0.5f),
             modifier = Modifier.padding(top = 6.dp, bottom = 20.dp)
@@ -715,7 +763,7 @@ fun AbaReconhecer(ctl: ControladorMidia, musicas: List<Musica>) {
                 }
             }
             if (online.isNotEmpty()) {
-                Titulo("Online")
+                Titulo("Online (Audius)")
                 online.forEachIndexed { i, f ->
                     LinhaOnline(
                         f = f,
@@ -726,7 +774,7 @@ fun AbaReconhecer(ctl: ControladorMidia, musicas: List<Musica>) {
             }
             if (locais.isEmpty() && online.isEmpty()) {
                 Text(
-                    text = "Não achei essa música no aparelho nem online.",
+                    text = "Não achei essa música no aparelho nem no Audius.",
                     color = Color.White.copy(alpha = 0.7f),
                     modifier = Modifier.padding(top = 16.dp)
                 )
@@ -979,107 +1027,159 @@ fun Visualizador(modifier: Modifier) {
 @Composable
 fun PlayerCheio(ctl: ControladorMidia, aoFechar: () -> Unit) {
     val contexto = LocalContext.current
+    val vistaTela = LocalView.current
     val pos = rememberPosicao(ctl)
     val dur = ctl.duracao.coerceAtLeast(1L)
     var arrastando by remember { mutableStateOf(false) }
     var valorArrasto by remember { mutableStateOf(0f) }
+    var modoTv by remember { mutableStateOf(false) }
 
     var micOk by remember { mutableStateOf(temMicrofone(contexto)) }
     val pedirMic = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { micOk = it }
 
+    DisposableEffect(Unit) {
+        vistaTela.keepScreenOn = true
+        onDispose { vistaTela.keepScreenOn = false }
+    }
+
     DisposableEffect(micOk, ctl.pronto) {
         if (micOk && ctl.pronto) Espectro.iniciar(Efeitos.sessaoAudio)
         onDispose { Espectro.parar() }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Fundo, Painel)))
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = "▼",
-            fontSize = 24.sp,
+    BackHandler(enabled = modoTv) { modoTv = false }
+
+    if (modoTv) {
+        Column(
             modifier = Modifier
-                .align(Alignment.Start)
-                .clickable { aoFechar() }
-                .padding(8.dp)
-        )
-        Spacer(Modifier.weight(1f))
-        Box(
-            modifier = Modifier.fillMaxWidth().height(240.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Fundo, Painel)))
+                .clickable { modoTv = false }
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Visualizador(Modifier.fillMaxSize())
-            if (!micOk) {
-                Button(onClick = { pedirMic.launch(Manifest.permission.RECORD_AUDIO) }) {
-                    Text("Ativar visualizador")
-                }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Visualizador(Modifier.fillMaxSize())
             }
-        }
-        if (!micOk) {
+            Spacer(Modifier.height(16.dp))
             Text(
-                text = "O Android exige a permissão de microfone para o visualizador. O app não grava nada.",
+                text = ctl.titulo,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = ctl.artista,
+                fontSize = 20.sp,
+                color = Color.White.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Toque na tela para sair do modo TV",
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.5f),
-                textAlign = TextAlign.Center
+                color = Color.White.copy(alpha = 0.4f)
             )
         }
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = ctl.titulo,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = ctl.artista,
-            fontSize = 16.sp,
-            color = Color.White.copy(alpha = 0.7f),
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(16.dp))
-        Slider(
-            value = if (arrastando) valorArrasto else pos.toFloat().coerceIn(0f, dur.toFloat()),
-            onValueChange = {
-                arrastando = true
-                valorArrasto = it
-            },
-            onValueChangeFinished = {
-                ctl.buscar(valorArrasto.toLong())
-                arrastando = false
-            },
-            valueRange = 0f..dur.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = Azul, activeTrackColor = Azul)
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatar(if (arrastando) valorArrasto.toLong() else pos), fontSize = 13.sp)
-            Text(formatar(ctl.duracao), fontSize = 13.sp)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Fundo, Painel)))
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Botao("🔀", 24, ctl.aleatorio) { ctl.alternarAleatorio() }
-            Botao("⏮", 32) { ctl.anterior() }
-            Botao(if (ctl.tocando) "❚❚" else "▶", 44) { ctl.alternar() }
-            Botao("⏭", 32) { ctl.proxima() }
-            Botao(
-                if (ctl.repetir == Player.REPEAT_MODE_ONE) "🔂" else "🔁",
-                24,
-                ctl.repetir != Player.REPEAT_MODE_OFF
-            ) { ctl.alternarRepetir() }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "▼",
+                    fontSize = 24.sp,
+                    modifier = Modifier.clickable { aoFechar() }.padding(8.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Botao("📺 Espelhar", 14) { abrirEspelhamento(contexto) }
+                Botao("🎆 Modo TV", 14) { modoTv = true }
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier.fillMaxWidth().height(240.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Visualizador(Modifier.fillMaxSize())
+                if (!micOk) {
+                    Button(onClick = { pedirMic.launch(Manifest.permission.RECORD_AUDIO) }) {
+                        Text("Ativar visualizador")
+                    }
+                }
+            }
+            if (!micOk) {
+                Text(
+                    text = "O Android exige a permissão de microfone para o visualizador. O app não grava nada.",
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.5f),
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = ctl.titulo,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = ctl.artista,
+                fontSize = 16.sp,
+                color = Color.White.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(16.dp))
+            Slider(
+                value = if (arrastando) valorArrasto else pos.toFloat().coerceIn(0f, dur.toFloat()),
+                onValueChange = {
+                    arrastando = true
+                    valorArrasto = it
+                },
+                onValueChangeFinished = {
+                    ctl.buscar(valorArrasto.toLong())
+                    arrastando = false
+                },
+                valueRange = 0f..dur.toFloat(),
+                colors = SliderDefaults.colors(thumbColor = Azul, activeTrackColor = Azul)
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatar(if (arrastando) valorArrasto.toLong() else pos), fontSize = 13.sp)
+                Text(formatar(ctl.duracao), fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Botao("🔀", 24, ctl.aleatorio) { ctl.alternarAleatorio() }
+                Botao("⏮", 32) { ctl.anterior() }
+                Botao(if (ctl.tocando) "❚❚" else "▶", 44) { ctl.alternar() }
+                Botao("⏭", 32) { ctl.proxima() }
+                Botao(
+                    if (ctl.repetir == Player.REPEAT_MODE_ONE) "🔂" else "🔁",
+                    24,
+                    ctl.repetir != Player.REPEAT_MODE_OFF
+                ) { ctl.alternarRepetir() }
+            }
+            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.weight(1f))
     }
 }
